@@ -7,10 +7,27 @@ app = Flask(__name__)
 CORS(app)
 
 # Load Models
-delay_model = joblib.load("late_delivery_model.pkl")
-ship_model = joblib.load("shipping_days_model.pkl")
-profit_model = joblib.load("profit_model.pkl")
+import os
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+delay_model = joblib.load(
+    os.path.join(BASE_DIR, "late_delivery_model.pkl")
+)
+
+profit_model = joblib.load(
+    os.path.join(BASE_DIR, "shipping_days_model.pkl")
+)
+
+ship_model = joblib.load(
+    os.path.join(BASE_DIR, "profit_model.pkl")
+)
+
+print("PROFIT MODEL FEATURES:")
+print(profit_model.feature_names_)
+
+print("SHIP MODEL FEATURES:")
+print(ship_model.feature_names_)
 
 @app.route("/")
 def home():
@@ -21,12 +38,16 @@ def home():
 def predict():
 
     data = request.json
+    if not data:
+      return jsonify({
+        "error": "No JSON data received"
+      }), 400
 
     try:
 
-        # ==================================================
-        # MODEL 1 : LATE DELIVERY RISK
-        # ==================================================
+        # ==============================
+        # MODEL 1 : DELAY RISK
+        # ==============================
 
         delay_df = pd.DataFrame([{
             "Type": data["Type"],
@@ -43,9 +64,9 @@ def predict():
             delay_model.predict_proba(delay_df)[0][1]
         )
 
-        # ==================================================
+        # ==============================
         # CREATE ROUTE
-        # ==================================================
+        # ==============================
 
         route = (
             str(data["Customer City"])
@@ -53,22 +74,18 @@ def predict():
             + str(data["Order City"])
         )
 
-        # ==================================================
-        # MODEL 2 : PROFITABILITY
-        # ==================================================
+        # ==============================
+        # MODEL 2 : SHIPPING DAYS
+        # ==============================
 
-        profit_df = pd.DataFrame([{
+        shipping_df = pd.DataFrame([{
             "Type": data["Type"],
             "Days for shipment (scheduled)": data["Days for shipment (scheduled)"],
-            "Benefit per order": data["Benefit per order"],
             "Category Name": data["Category Name"],
             "Customer City": data["Customer City"],
-            "Customer Country": data["Customer Country"],
             "Customer Segment": data["Customer Segment"],
-            "Customer State": data["Customer State"],
             "Department Name": data["Department Name"],
             "Order City": data["Order City"],
-            "Order Country": data["Order Country"],
             "Order Item Discount": data["Order Item Discount"],
             "Order Item Quantity": data["Order Item Quantity"],
             "Product Name": data["Product Name"],
@@ -77,21 +94,15 @@ def predict():
             "Predicted_Delay_Prob": delay_prob
         }])
 
-        profitable = int(
-            profit_model.predict(profit_df)[0]
+        predicted_days = float(
+            profit_model.predict(shipping_df)[0]
         )
 
-        profitability = (
-            "Profitable"
-            if profitable == 1
-            else "Not Profitable"
-        )
+        # ==============================
+        # MODEL 3 : PROFITABILITY
+        # ==============================
 
-        # ==================================================
-        # MODEL 3 : SHIPPING DAYS
-        # ==================================================
-
-        ship_df = pd.DataFrame([{
+        profit_df = pd.DataFrame([{
             "Type": data["Type"],
             "Days for shipment (scheduled)": data["Days for shipment (scheduled)"],
             "Sales per customer": data["Sales per customer"],
@@ -106,14 +117,18 @@ def predict():
             "Product Price": data["Product Price"],
             "Shipping Mode": data["Shipping Mode"],
             "Predicted_Delay_Prob": delay_prob,
-            "Predicted_Delivery_Days": 0
+            "Predicted_Delivery_Days": predicted_days
         }])
 
-        predicted_days = float(
-            ship_model.predict(ship_df)[0]
+        profitable = int(
+            ship_model.predict(profit_df)[0]
         )
-        print("Profitability:", profitability)
-        print("Shipping Days:", predicted_days)
+
+        profitability = (
+            "Profitable"
+            if profitable == 1
+            else "Not Profitable"
+        )
 
         return jsonify({
             "lateRisk": round(delay_prob * 100, 2),
@@ -122,10 +137,10 @@ def predict():
         })
 
     except Exception as e:
+        print("ERROR:", e)
         return jsonify({
             "error": str(e)
-        })
-
+        }),500
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", port=5000)
